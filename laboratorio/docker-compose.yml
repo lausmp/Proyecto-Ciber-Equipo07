@@ -1,0 +1,26 @@
+version: "3.9"
+
+services:
+  api:
+    build: ./api
+    container_name: lab_api
+    ports:
+      - "127.0.0.1:5000:5000"
+    environment:
+      - THIRDPARTY_URL=http://thirdparty:5001/pricing
+    networks:
+      - lab_internal
+    depends_on:
+      - thirdparty
+
+  thirdparty:
+    build: ./thirdparty
+    container_name: lab_thirdparty
+    ports:
+      - "127.0.0.1:5001:5001"
+    networks:
+      - lab_internal
+
+networks:
+  lab_internal:
+    driver: bridge

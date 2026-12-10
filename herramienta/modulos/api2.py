@@ -108,3 +108,62 @@ class BrokenAuthenticationModule(VulnerabilityModule):
 
         print(f"[API2][recon] Hallazgos preliminares: {len(hallazgos)}")
         return hallazgos
+
+    def scan(self, recon_result: list) -> list:
+        logger.info("[API2][scan] %s", self.target)
+        hallazgos = list(recon_result)
+
+        # 1. Prueba de ausencia de rate limiting (10 intentos fallidos controlados)
+        intentos_prueba = 10
+        codigos_respuesta = []
+        for i in range(intentos_prueba):
+            status, _, _ = self._request(
+                "POST",
+                "/api/login",
+                body={"username": "admin", "password": f"clave_invalida_{i}"},
+            )
+            codigos_respuesta.append(status)
+
+        if 429 not in codigos_respuesta and all(code == 401 for code in codigos_respuesta):
+            hallazgos.append(self._hallazgo(
+                "escaneo",
+                ["CWE-307"],
+                "TA0043 Reconnaissance",
+                "T1595.002 Active Scanning: Vulnerability Scanning",
+                "Ausencia de rate limiting en /api/login: 10 intentos fallidos consecutivos sin bloqueo (HTTP 429).",
+                {
+                    "endpoint": "/api/login",
+                    "intentos_realizados": intentos_prueba,
+                    "codigos_http": codigos_respuesta,
+                    "bloqueo_detectado": False,
+                },
+            ))
+
+        # 2. Sondeo de validacion debil de firma JWT (algoritmo 'none')
+        header_none = _b64url_encode(json.dumps({"alg": "none", "typ": "JWT"}).encode())
+        payload_probe = _b64url_encode(json.dumps({"sub": "probe_scan", "role": "user"}).encode())
+        # Importante: conservar el punto final vacio para mantener las 3 secciones JWT
+        token_probe = f"{header_none}.{payload_probe}."
+
+        status_jwt, _, body_jwt = self._request(
+            "GET",
+            "/api/admin",
+            headers={"Authorization": f"Bearer {token_probe}"},
+        )
+        if status_jwt == 200:
+            hallazgos.append(self._hallazgo(
+                "escaneo",
+                ["CWE-347", "CWE-287"],
+                "TA0043 Reconnaissance",
+                "T1595.002 Active Scanning: Vulnerability Scanning",
+                "Validacion debil de JWT en /api/admin: el servidor acepta tokens con cabecera 'alg: none' sin firma.",
+                {
+                    "endpoint": "/api/admin",
+                    "algoritmo_probado": "none",
+                    "status_code": status_jwt,
+                    "respuesta_servidor": body_jwt,
+                },
+            ))
+
+        print(f"[API2][scan] Hallazgos acumulados: {len(hallazgos)}")
+        return hallazgos
